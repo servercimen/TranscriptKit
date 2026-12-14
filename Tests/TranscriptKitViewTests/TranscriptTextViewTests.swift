@@ -61,6 +61,29 @@ struct TranscriptTextViewTests {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
     let otherWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
 
+    @Test func aFinishedStreamDropsItsSinkWhenTheViewGoesAway() {
+        let stream = TranscriptStream(markdown: "Done")
+        stream.finish()
+        stream.flush()
+        autoreleasepool {
+            let view = TranscriptTextView(frame: .zero)
+            view.stream = stream
+            withExtendedLifetime(view) {
+                #expect(stream.sinkCount == 1)
+            }
+        }
+        #expect(stream.sinkCount == 0)
+    }
+
+    @Test func replacingEquivalentUnicodeUpdatesSelectionOffsets() async {
+        let view = makeView("\u{e9}x")
+        view.document = MarkdownStreamParser.document(from: "e\u{301}x")
+        await view.contentSettled()
+        #expect(documentLength(of: view) == 3)
+        view.select(2..<3)
+        #expect(view.selectedText == "x")
+    }
+
     // MARK: Sizing
 
     @Test func aSizedViewIsAsTallAsItsLayout() {
@@ -152,7 +175,10 @@ struct TranscriptTextViewTests {
         #expect(view.sizeThatFits(CGSize(width: 200, height: CGFloat.greatestFiniteMagnitude)).height == ceil(cut.height))
 
         view.selectAll(nil)
-        #expect(view.selectedRange == 0..<cut.length)
+        // UIKit positions end at the visible text. Copy includes the hidden suffix.
+        #expect(documentLength(of: view) == cut.length)
+        #expect(view.selectedRange == 0..<full.length)
+        #expect(view.selectedText == view.document.text(in: 0..<full.length))
     }
 
     @Test func removingTheLineLimitShowsAllLines() {

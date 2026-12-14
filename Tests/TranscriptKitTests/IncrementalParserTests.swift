@@ -2,6 +2,35 @@ import Foundation
 import Testing
 @testable import TranscriptKit
 
+@Test func lineEndingsAreIndependentOfChunkBoundaries() {
+    let lines = ["# Title", "", "First", "Second", "", "~~~", "a", "b", "~~~", ""]
+    let expected = MarkdownStreamParser.document(from: lines.joined(separator: "\n"), newlinesAsLineBreaks: true)
+    for separator in ["\r", "\r\n", "\n"] {
+        let input = lines.joined(separator: separator)
+        // Split by bytes so even the middle of Swift's single CRLF Character is tested.
+        let bytes = Array(input.utf8)
+        for split in 0...bytes.count {
+            var parser = MarkdownStreamParser(idPrefix: "md", newlinesAsLineBreaks: true)
+            parser.append(String(decoding: bytes[..<split], as: UTF8.self))
+            parser.append("")
+            parser.append(String(decoding: bytes[split...], as: UTF8.self))
+            parser.finish()
+            #expect(parser.document == expected)
+        }
+    }
+}
+
+@Test func equivalentStringsCanHaveDifferentDocumentOffsets() {
+    let composed = MarkdownStreamParser.document(from: "\u{e9}x")
+    let decomposed = MarkdownStreamParser.document(from: "e\u{301}x")
+    #expect(composed.utf16Count == 2)
+    #expect(decomposed.utf16Count == 3)
+    #expect(composed != decomposed)
+    let first = DocumentLayout(document: composed, width: 300)
+    let next = DocumentLayout(document: decomposed, width: 300, reusing: first)
+    #expect(next.length == 3)
+}
+
 /// Markdown with the constructs that are hard to parse incrementally: markup
 /// whose meaning depends on later characters, a lone `<`, entities, images,
 /// escapes, hard breaks, surrogate pairs and unclosed markup at the end.

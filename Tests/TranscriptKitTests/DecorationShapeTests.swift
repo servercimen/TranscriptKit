@@ -238,7 +238,7 @@ private func render(_ layout: DocumentLayout, bands: [ClosedRange<CGFloat>]? = n
     var mismatches = 0
     for band in bands {
         let redrawn = render(layout, bands: [band])
-        if zip(redrawn, whole).contains(where: { abs(Int($0) - Int($1)) > 2 }) { mismatches += 1 }
+        if differingPixelBytes(redrawn, whole) > 0 { mismatches += 1 }
     }
     #expect(mismatches == 0, "\(mismatches) of \(bands.count) bands differ")
 }

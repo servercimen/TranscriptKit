@@ -124,3 +124,19 @@ private func codeColor(_ text: NSAttributedString, at offset: Int) -> Transcript
     await waitUntil { store.picture(for: image) != nil }
     #expect(store.picture(for: image) != nil)
 }
+
+@Test func equivalentCodeWithDifferentOffsetsRequiresNewHighlights() async {
+    let store = TranscriptImageStore()
+    store.setHighlighter { text, _ in letHighlighter(text) }
+    let original = "\u{e9} let"
+    let replacement = "e\u{301} let"
+    _ = store.highlights(for: "same", text: original, language: nil)
+    await waitUntil { store.work.isIdle }
+    let first = store.highlights(for: "same", text: original, language: nil)
+    #expect(first.first?.range == 2..<5)
+    let interim = store.highlights(for: "same", text: replacement, language: nil)
+    #expect(interim.isEmpty)
+    await waitUntil { store.work.isIdle }
+    let next = store.highlights(for: "same", text: replacement, language: nil)
+    #expect(next.first?.range == 3..<6)
+}

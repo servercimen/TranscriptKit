@@ -128,8 +128,10 @@ public final class TranscriptTextView: UIView, UITextInput, UIGestureRecognizerD
             }
             let engine = engine
             let source = source
-            let attachment = stream.attachSink { update in
-                engine.submit(.init(document: update.document, source: source, sequence: update.sequence, isFinished: update.isFinished))
+            let attachment = stream.attachSink { [weak engine] update in
+                guard let engine else { return false }
+                return engine.submit(.init(document: update.document, source: source, sequence: update.sequence,
+                                           isFinished: update.isFinished))
             }
             sinkID = attachment.id
             engine.submit(.init(document: attachment.latest.document, source: source, sequence: attachment.latest.sequence,
@@ -228,6 +230,12 @@ public final class TranscriptTextView: UIView, UITextInput, UIGestureRecognizerD
             engine.images.setLoader(imageLoader, onChange: imagesChanged)
             relayoutNow()
         }
+    }
+
+    /// Asks the loader again for images that returned nil. Successful and
+    /// in-flight requests are preserved. No retries happen automatically.
+    public func retryFailedImages() {
+        if engine.images.retryFailedImages() { relayoutNow() }
     }
 
     /// Colors the code in code blocks, as a syntax highlighter does. It is
@@ -482,6 +490,8 @@ public final class TranscriptTextView: UIView, UITextInput, UIGestureRecognizerD
     }
 
     deinit {
+        // A finished stream may never send another update to retire this sink.
+        if let sinkID { stream?.detachSink(sinkID) }
         engine.shutDown()
     }
 

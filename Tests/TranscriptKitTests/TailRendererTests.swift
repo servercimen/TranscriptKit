@@ -79,10 +79,7 @@ func tailFramesMatchADrawingFromScratch(chunk: Int) {
         let height = Int((TailRenderer.height * scale).rounded())
         let actual = pixels(of: frame.surface, width: width, height: height)
         let expected = expectedPixels(layout, top: frame.top, scale: scale)
-        let identical = actual.count == expected.count && actual.withUnsafeBytes { a in
-            expected.withUnsafeBytes { b in memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0 }
-        }
-        let differing = identical ? 0 : zip(actual, expected).filter { abs(Int($0) - Int($1)) > 2 }.count
+        let differing = differingPixelBytes(actual, expected)
         if differing > 0, mismatches.count < 3 {
             mismatches.append("frame \(frameIndex), top \(frame.top): \(differing) bytes differ")
         }
@@ -204,7 +201,7 @@ func tailFramesMatchWithTablesAndContainers(chunk: Int) {
         let height = Int((TailRenderer.height * scale).rounded())
         let actual = pixels(of: frame.surface, width: width, height: height)
         let expected = expectedPixels(layout, top: frame.top, scale: scale)
-        let differing = zip(actual, expected).filter { abs(Int($0) - Int($1)) > 2 }.count
+        let differing = differingPixelBytes(actual, expected)
         if differing > 0, mismatches.count < 3 {
             mismatches.append("frame \(frameIndex), top \(frame.top): \(differing) bytes differ")
         }
@@ -243,7 +240,7 @@ func tailFramesMatchInRightToLeftText(chunk: Int) {
         let height = Int((TailRenderer.height * scale).rounded())
         let actual = pixels(of: frame.surface, width: width, height: height)
         let expected = expectedPixels(layout, top: frame.top, scale: scale)
-        let differing = zip(actual, expected).filter { abs(Int($0) - Int($1)) > 2 }.count
+        let differing = differingPixelBytes(actual, expected)
         if differing > 0, mismatches.count < 3 {
             mismatches.append("frame \(frameIndex), top \(frame.top): \(differing) bytes differ")
         }
@@ -299,7 +296,7 @@ func tailRestylesReferencesWhenDefined(chunk: Int) {
         let height = Int((TailRenderer.height * scale).rounded())
         let actual = pixels(of: frame.surface, width: width, height: height)
         let expected = expectedPixels(layout, top: frame.top, scale: scale)
-        let differing = zip(actual, expected).filter { abs(Int($0) - Int($1)) > 2 }.count
+        let differing = differingPixelBytes(actual, expected)
         if differing > 0, mismatches.count < 3 {
             mismatches.append("frame \(frameIndex), top \(frame.top): \(differing) bytes differ")
         }

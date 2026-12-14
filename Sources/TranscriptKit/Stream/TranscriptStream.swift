@@ -110,7 +110,9 @@ public final class TranscriptStream {
         worker.attach(sink)
     }
 
-    func detachSink(_ id: Int) {
+    var sinkCount: Int { worker.sinkCount }
+
+    nonisolated func detachSink(_ id: Int) {
         worker.detach(id)
     }
 
@@ -275,6 +277,8 @@ final class StreamWorker: @unchecked Sendable {
             return (nextSinkID, latestUpdate)
         }
     }
+
+    var sinkCount: Int { lock.withLock { sinks.count } }
 
     func detach(_ id: Int) {
         _ = lock.withLock { sinks.removeValue(forKey: id) }

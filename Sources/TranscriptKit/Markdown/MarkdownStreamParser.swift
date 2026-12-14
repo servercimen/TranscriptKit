@@ -25,6 +25,8 @@ public struct MarkdownStreamParser: Sendable {
     private var state: BlockParser.State
     /// The unterminated last line.
     private var partial = ""
+    // A CR ends its line immediately. A following LF belongs to that same break.
+    private var endedWithCR = false
     /// `partial` as UTF-16, extended chunk by chunk.
     private var partialUnits: [UInt16] = []
     /// Inline progress on a block that so far exists only because of the
@@ -52,8 +54,14 @@ public struct MarkdownStreamParser: Sendable {
 
     /// Adds the next piece of the stream. Chunks can split anywhere.
     public mutating func append(_ chunk: String) {
-        var text = Substring(chunk)
-        if text.utf8.contains(UInt8(ascii: "\r")) { text = Substring(text.replacingOccurrences(of: "\r", with: "")) }
+        guard !chunk.isEmpty else { return }
+        var text = chunk[...]
+        if endedWithCR && text.first == "\n" { text.removeFirst() }
+        endedWithCR = chunk.utf8.last == UInt8(ascii: "\r")
+        if text.utf8.contains(UInt8(ascii: "\r")) {
+            // Swift treats CRLF as one Character. Normalize both forms.
+            text = Substring(String(text.map { $0 == "\r" || $0 == "\r\n" ? Character("\n") : $0 }))
+        }
         if let lastNewline = text.lastIndex(of: "\n") {
             let complete = partial + text[..<lastNewline]
             partial = String(text[text.index(after: lastNewline)...])

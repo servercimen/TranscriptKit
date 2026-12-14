@@ -87,6 +87,87 @@ private let image = TranscriptImage(source: "https://x.y/c.png", alt: "a chart")
     #expect(engine.takeOutput() == nil)
 }
 
+@Test func retryOnlyRepeatsFailedImageLoads() async {
+    let store = TranscriptImageStore()
+    let failures = Flag()
+    let successes = Flag()
+    let other = TranscriptImage(source: "other", alt: "")
+    store.setLoader({ item in
+        if item == image {
+            failures.raise()
+            if failures.raised == 1 { return nil }
+        } else {
+            successes.raise()
+        }
+        return picture()
+    }, onChange: nil)
+    _ = store.picture(for: image)
+    _ = store.picture(for: other)
+    await waitUntil { store.work.isIdle }
+    #expect(store.picture(for: image) == nil)
+    #expect(store.work.isIdle)
+    let before = store.revision
+    #expect(store.retryFailedImages())
+    #expect(store.revision > before)
+    #expect(store.picture(for: other) != nil)
+    _ = store.picture(for: image)
+    await waitUntil { store.work.isIdle }
+    #expect(store.picture(for: image) != nil)
+    #expect(!store.retryFailedImages())
+    #expect(failures.raised == 2)
+    #expect(successes.raised == 1)
+}
+
+@Test func replacedDocumentsReleaseImagesAndHighlights() async {
+    let store = TranscriptImageStore()
+    let loads = Flag()
+    let colors = Flag()
+    store.setLoader({ _ in loads.raise(); return picture() }, onChange: nil)
+    store.setHighlighter { _, _ in colors.raise(); return [] }
+    let document = MarkdownStreamParser.document(from: "![a chart](https://x.y/c.png)\n\n~~~\nlet a = 1\n~~~")
+    func layout(_ value: TranscriptDocument) {
+        _ = DocumentLayout(document: value, width: 300, style: TranscriptStyle(), reusing: nil, images: store)
+    }
+    layout(document)
+    await waitUntil { store.work.isIdle }
+    layout(document)
+    await waitUntil { store.work.isIdle }
+    #expect(loads.raised == 1)
+    #expect(colors.raised == 1)
+    layout(TranscriptDocument())
+    layout(document)
+    await waitUntil { store.work.isIdle }
+    #expect(loads.raised == 2)
+    #expect(colors.raised == 2)
+}
+
+@Test func lateResultsDoNotRepopulateRemovedResources() async {
+    let store = TranscriptImageStore()
+    let gate = Gate()
+    let loads = Flag()
+    let colors = Flag()
+    store.setLoader({ _ in
+        loads.raise()
+        await gate.wait()
+        return picture()
+    }, onChange: nil)
+    store.setHighlighter { _, _ in
+        colors.raise()
+        await gate.wait()
+        return []
+    }
+    _ = store.picture(for: image)
+    _ = store.highlights(for: "code", text: "let x", language: nil)
+    store.pruneResources(for: TranscriptDocument())
+    gate.open()
+    await waitUntil { store.work.isIdle }
+    #expect(store.picture(for: image) == nil)
+    _ = store.highlights(for: "code", text: "let x", language: nil)
+    await waitUntil { store.work.isIdle }
+    #expect(loads.raised == 2)
+    #expect(colors.raised == 2)
+}
+
 @Test func aPictureThatDoesNotLoadStillEndsItsWork() async {
     let store = TranscriptImageStore()
     let gate = Gate()

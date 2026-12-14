@@ -237,6 +237,14 @@ public struct TranscriptBlock: Identifiable, Equatable, Sendable {
     /// How many list items the block is in.
     public var listLevel: Int { containers.reduce(0) { $0 + ($1 == .listItem ? 1 : 0) } }
 
+    // Canonically equivalent strings can have different UTF-16 offsets.
+    // A reused layout must refer to exactly the same text.
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.kind == rhs.kind
+            && lhs.text.utf8.count == rhs.text.utf8.count && lhs.text.utf8.elementsEqual(rhs.text.utf8)
+            && lhs.spans == rhs.spans && lhs.containers == rhs.containers && lhs.marker == rhs.marker
+    }
+
     var utf16Count: Int { text.utf16.count }
 
     /// Whether `newer` is this block with text only added at the end and the

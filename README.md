@@ -315,6 +315,10 @@ TranscriptText(stream: stream)
     .imageLoader { image in await myImageCache.cgImage(for: image.source) }
 ```
 
+A view drops cached images and code highlights when their sources or code blocks leave the document.
+If a loader returns nil, the alt text stays in place. In UIKit, call `view.retryFailedImages()` after
+connectivity returns to retry failed images without reloading successful ones.
+
 ### Code highlighting
 
 Code blocks show in the text color unless you provide a highlighter. It gets each code block's text and the fence's

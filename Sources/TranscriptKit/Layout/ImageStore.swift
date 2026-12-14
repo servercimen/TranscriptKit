@@ -15,6 +15,8 @@ final class TranscriptImageStore: @unchecked Sendable {
     private let lock = NSLock()
     private var pictures: [String: CGImage] = [:]
     private var requested: Set<String> = []
+    private var loading: Set<String> = []
+    private var failedImages: Set<String> = []
     private var loader: Loader?
     private var onChange: (@Sendable () -> Void)?
     /// Runs `onChange`: on the main queue, unless a test gives its own.
@@ -31,6 +33,7 @@ final class TranscriptImageStore: @unchecked Sendable {
     private var highlighter: TranscriptCodeHighlighter?
     private var highlights: [String: (text: String, language: String?, marks: [TranscriptCodeHighlight])] = [:]
     private var highlighting: Set<String> = []
+    private var discardedCode: Set<String> = []
     private var waitingCode: [String: (text: String, language: String?)] = [:]
 
     /// Goes up each time a picture arrives; layouts made at an older
@@ -69,6 +72,8 @@ final class TranscriptImageStore: @unchecked Sendable {
             _revision += 1
             pictures = [:]
             requested = []
+            loading = []
+            failedImages = []
         }
     }
 
@@ -91,6 +96,7 @@ final class TranscriptImageStore: @unchecked Sendable {
             _revision += 1
             highlights = [:]
             highlighting = []
+            discardedCode = []
             waitingCode = [:]
         }
     }
@@ -102,9 +108,12 @@ final class TranscriptImageStore: @unchecked Sendable {
     func highlights(for block: String, text: String, language: String?) -> [TranscriptCodeHighlight] {
         let (marks, start): ([TranscriptCodeHighlight], (TranscriptCodeHighlighter, Int)?) = lock.withLock {
             guard let highlighter else { return ([], nil) }
+            discardedCode.remove(block)
             let known = highlights[block]
-            if let known, known.text == text, known.language == language { return (known.marks, nil) }
-            let stale = known?.marks ?? []
+            if let known, known.text.utf8.elementsEqual(text.utf8), known.language == language { return (known.marks, nil) }
+            let stale: [TranscriptCodeHighlight] = known.flatMap { old in
+                old.language == language && text.utf8HasPrefix(old.text) ? old.marks : nil
+            } ?? []
             if highlighting.contains(block) {
                 waitingCode[block] = (text, language)
                 return (stale, nil)
@@ -132,9 +141,14 @@ final class TranscriptImageStore: @unchecked Sendable {
     private func finishHighlight(_ block: String, text: String, language: String?, marks: [TranscriptCodeHighlight], generation: Int) {
         let (changed, next): (Bool, (TranscriptCodeHighlighter, String, String?)?) = lock.withLock {
             guard generation == highlightGeneration else { return (false, nil) }
+            if discardedCode.remove(block) != nil {
+                highlighting.remove(block)
+                return (false, nil)
+            }
             highlights[block] = (text, language, marks)
             _revision += 1
-            if let waiting = waitingCode.removeValue(forKey: block), let highlighter, waiting.text != text || waiting.language != language {
+            if let waiting = waitingCode.removeValue(forKey: block), let highlighter,
+               !waiting.text.utf8.elementsEqual(text.utf8) || waiting.language != language {
                 return (true, (highlighter, waiting.text, waiting.language))
             }
             highlighting.remove(block)
@@ -377,12 +391,82 @@ final class TranscriptImageStore: @unchecked Sendable {
         if changed { notifyChange() }
     }
 
+    /// Forget only completed failures. A new revision causes layout to ask again.
+    func retryFailedImages() -> Bool {
+        lock.withLock {
+            guard !failedImages.isEmpty else { return false }
+            requested.subtract(failedImages)
+            failedImages.removeAll()
+            _revision += 1
+            return true
+        }
+    }
+
+    // Measurement and display may reuse different layouts. Track the actual
+    // last document seen by this store, independently of layout reuse.
+    private var resourceDocument: TranscriptDocument?
+
+    /// Keep resources shared by the new document. On a stream the frozen prefix
+    /// cannot lose resources, so normally only the old tail needs inspection.
+    func pruneResources(for document: TranscriptDocument) {
+        let previous: TranscriptDocument? = lock.withLock {
+            defer { resourceDocument = loader != nil || highlighter != nil ? document : nil }
+            guard !requested.isEmpty || !highlights.isEmpty || !highlighting.isEmpty else { return nil }
+            return resourceDocument ?? TranscriptDocument()
+        }
+        guard let previous else { return }
+        if previous.count > 0 {
+            let shared = document.knownSharedPrefix(with: previous)
+            let needsPruning = (shared..<previous.count).contains { index in
+                let old = previous.block(at: index)
+                if old.kind.isCode {
+                    if index >= document.count { return true }
+                    let new = document.block(at: index)
+                    if new.id != old.id || !new.kind.isCode { return true }
+                }
+                guard old.spans.contains(where: { $0.image != nil }) else { return false }
+                guard index < document.count else { return true }
+                let sources = Set(document.block(at: index).spans.compactMap { $0.image?.source })
+                return old.spans.contains { span in
+                    guard let source = span.image?.source else { return false }
+                    return !sources.contains(source)
+                }
+            }
+            if !needsPruning { return }
+        }
+
+        var sources = Set<String>()
+        var code = Set<String>()
+        for index in 0..<document.count {
+            let block = document.block(at: index)
+            if block.kind.isCode { code.insert(block.id) }
+            for span in block.spans {
+                if let image = span.image { sources.insert(image.source) }
+            }
+        }
+        lock.withLock {
+            let oldCount = requested.count + highlights.count + waitingCode.count
+            pictures = pictures.filter { sources.contains($0.key) }
+            requested.formIntersection(sources)
+            failedImages.formIntersection(sources)
+            highlights = highlights.filter { code.contains($0.key) }
+            waitingCode = waitingCode.filter { code.contains($0.key) }
+            // Let in-flight work complete, but don't repopulate removed entries.
+            let removed = highlighting.subtracting(code)
+            if oldCount != requested.count + highlights.count + waitingCode.count || removed != discardedCode {
+                _revision += 1
+            }
+            discardedCode = removed
+        }
+    }
+
     /// The picture for `image` if it has arrived. Starts loading it if not.
     func picture(for image: TranscriptImage) -> CGImage? {
         let (picture, load, generation): (CGImage?, Loader?, Int) = lock.withLock {
             if let picture = pictures[image.source] { return (picture, nil, self.generation) }
             guard let loader, !requested.contains(image.source) else { return (nil, nil, self.generation) }
             requested.insert(image.source)
+            guard loading.insert(image.source).inserted else { return (nil, nil, self.generation) }
             return (nil, loader, self.generation)
         }
         if let load {
@@ -399,7 +483,13 @@ final class TranscriptImageStore: @unchecked Sendable {
 
     private func finish(_ source: String, _ box: PictureBox, generation: Int) {
         let changed: Bool = lock.withLock {
-            guard generation == self.generation, let picture = box.picture else { return false }
+            guard generation == self.generation else { return false }
+            loading.remove(source)
+            guard requested.contains(source) else { return false }
+            guard let picture = box.picture else {
+                failedImages.insert(source)
+                return false
+            }
             pictures[source] = picture
             _revision += 1
             return true

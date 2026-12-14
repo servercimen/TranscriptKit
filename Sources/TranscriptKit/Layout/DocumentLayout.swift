@@ -65,6 +65,7 @@ public final class DocumentLayout: @unchecked Sendable {
         self.width = width
         self.style = style
         self.document = document
+        images?.pruneResources(for: document)
         let imageRevision = images?.revision ?? 0
         self.imageRevision = imageRevision
         images?.keepFormulas(of: document)

@@ -381,10 +381,7 @@ func streamedHighlightsMatchADrawingFromScratch(dark: Bool) {
                 layout.draw(in: context, dirtyRect: band, text: colors.text, codeBackground: colors.codeBackground,
                             accent: colors.accent, dark: dark)
                 let expected = Array(UnsafeRawBufferPointer(start: context.data!, count: width * height * 4))
-                let identical = actual.withUnsafeBytes { a in
-                    expected.withUnsafeBytes { b in a.count == b.count && memcmp(a.baseAddress!, b.baseAddress!, a.count) == 0 }
-                }
-                let differing = identical ? 0 : zip(actual, expected).filter { abs(Int($0) - Int($1)) > 2 }.count
+                let differing = differingPixelBytes(actual, expected)
                 if differing > 0, mismatches.count < 3 { mismatches.append("frame \(frameIndex): \(differing) bytes differ") }
                 checked += 1
             }

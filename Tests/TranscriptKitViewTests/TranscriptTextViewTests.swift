@@ -54,6 +54,38 @@ private func hasTextInteraction(_ view: TranscriptTextView) -> Bool {
     view.interactions.contains { $0 is UITextInteraction }
 }
 
+/// Runs `body` while `UIView.addInteraction(_:)` hit-tests `view` once more
+/// at `point`, from inside the first call that adds an interaction to it.
+/// UIKit does this on a device with a pointer, when the gesture recognizers
+/// of a new interaction update the hover. Returns how many interactions
+/// were added to `view`, without the ones that an interaction adds itself.
+@MainActor
+private func addedInteractions(to view: UIView, hitTestingAgainAt point: CGPoint, _ body: () -> Void) throws -> Int {
+    let selector = #selector(UIView.addInteraction(_:))
+    let method = try #require(class_getInstanceMethod(UIView.self, selector))
+    let original = method_getImplementation(method)
+    typealias AddInteraction = @convention(c) (UIView, Selector, UIInteraction) -> Void
+    let addOriginal = unsafeBitCast(original, to: AddInteraction.self)
+    var depth = 0
+    var added = 0
+    var hitTestedAgain = false
+    let replacement: @convention(block) (UIView, UIInteraction) -> Void = { target, interaction in
+        let isOuter = target === view && depth == 0
+        if isOuter { added += 1 }
+        depth += 1
+        addOriginal(target, selector, interaction)
+        depth -= 1
+        if isOuter, !hitTestedAgain {
+            hitTestedAgain = true
+            _ = view.point(inside: point, with: nil)
+        }
+    }
+    method_setImplementation(method, imp_implementationWithBlock(replacement))
+    defer { method_setImplementation(method, original) }
+    body()
+    return added
+}
+
 @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
 struct TranscriptTextViewTests {
     /// Windows of a fixed size, so that no test depends on the screen. Each
@@ -285,6 +317,16 @@ struct TranscriptTextViewTests {
         #expect(hasTextInteraction(view))
         #expect(view.point(inside: CGPoint(x: view.bounds.maxX - 1, y: view.bounds.maxY - 1), with: nil))
         #expect(!view.point(inside: CGPoint(x: -1, y: -1), with: nil))
+    }
+
+    @Test func aHitTestWhileSelectionIsSetUpAddsItOnce() throws {
+        let view = makeView(linked)
+        let word = try center(of: 0..<4, in: view)
+        let added = try addedInteractions(to: view, hitTestingAgainAt: word) {
+            #expect(view.point(inside: word, with: nil))
+        }
+        #expect(added == 1)
+        #expect(hasTextInteraction(view))
     }
 
     @Test func anUnselectableViewTakesOnlyTouchesOnLinks() throws {

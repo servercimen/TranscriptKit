@@ -1837,8 +1837,10 @@ public final class TranscriptTextView: UIView, UITextInput, UIGestureRecognizerD
         guard isSelectable, textInteraction == nil else { return }
         let interaction = UITextInteraction(for: .nonEditable)
         interaction.textInput = self
-        addInteraction(interaction)
+        // With a pointer, adding the interaction updates the hover, which
+        // hit-tests this view and calls this method again before it returns.
         textInteraction = interaction
+        addInteraction(interaction)
     }
 
     /// Read-only: an empty input view keeps the keyboard from appearing.

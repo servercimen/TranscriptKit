@@ -55,10 +55,11 @@ private func hasTextInteraction(_ view: TranscriptTextView) -> Bool {
 }
 
 /// Runs `body` while `UIView.addInteraction(_:)` hit-tests `view` once more
-/// at `point`, from inside the first call that adds an interaction to it.
-/// UIKit does this on a device with a pointer, when the gesture recognizers
-/// of a new interaction update the hover. Returns how many interactions
-/// were added to `view`, without the ones that an interaction adds itself.
+/// at `point`, from inside the first call that adds an interaction to it and
+/// before UIKit adds that interaction. UIKit hit-tests again on a device with
+/// a pointer, when the gesture recognizers of a new interaction update the
+/// hover. Returns how many interactions were added to `view`, without the
+/// ones that an interaction adds itself.
 @MainActor
 private func addedInteractions(to view: UIView, hitTestingAgainAt point: CGPoint, _ body: () -> Void) throws -> Int {
     let selector = #selector(UIView.addInteraction(_:))
@@ -72,16 +73,20 @@ private func addedInteractions(to view: UIView, hitTestingAgainAt point: CGPoint
     let replacement: @convention(block) (UIView, UIInteraction) -> Void = { target, interaction in
         let isOuter = target === view && depth == 0
         if isOuter { added += 1 }
-        depth += 1
-        addOriginal(target, selector, interaction)
-        depth -= 1
         if isOuter, !hitTestedAgain {
             hitTestedAgain = true
             _ = view.point(inside: point, with: nil)
         }
+        depth += 1
+        addOriginal(target, selector, interaction)
+        depth -= 1
     }
-    method_setImplementation(method, imp_implementationWithBlock(replacement))
-    defer { method_setImplementation(method, original) }
+    let swizzled = imp_implementationWithBlock(replacement)
+    method_setImplementation(method, swizzled)
+    defer {
+        method_setImplementation(method, original)
+        imp_removeBlock(swizzled)
+    }
     body()
     return added
 }

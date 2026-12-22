@@ -93,10 +93,13 @@ private func addedInteractions(to view: UIView, hitTestingAgainAt point: CGPoint
 
 @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor
 struct TranscriptTextViewTests {
-    /// Windows of a fixed size, so that no test depends on the screen. Each
-    /// test has its own, and they last as long as the test.
-    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
-    let otherWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    /// A window of a fixed size, so that no test depends on the screen. Keep
+    /// it in a local variable, not in a property of the suite: after a
+    /// synchronous test, Swift Testing releases the properties on a background
+    /// thread, and the process crashes if UIKit lays the window out just then.
+    private func makeWindow() -> UIWindow {
+        UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+    }
 
     @Test func aFinishedStreamDropsItsSinkWhenTheViewGoesAway() {
         let stream = TranscriptStream(markdown: "Done")
@@ -181,6 +184,7 @@ struct TranscriptTextViewTests {
     }
 
     @Test func aStreamedAppendArrivesLater() async {
+        let window = makeWindow()
         let view = TranscriptTextView(frame: CGRect(x: 0, y: 0, width: 320, height: 400))
         window.addSubview(view)
         let stream = TranscriptStream(markdown: "First paragraph.\n\n")
@@ -265,6 +269,7 @@ struct TranscriptTextViewTests {
     }
 
     @Test func selectsAllWhenShownWaitsForAWindow() {
+        let window = makeWindow()
         let view = makeView(longParagraph)
         view.selectsAllWhenShown = true
         #expect(view.selectedRange == nil)
@@ -283,6 +288,8 @@ struct TranscriptTextViewTests {
     }
 
     @Test func oneViewInAWindowHasASelection() throws {
+        let window = makeWindow()
+        let otherWindow = makeWindow()
         let first = makeView(longParagraph, in: window)
         let second = makeView(longParagraph, in: window)
         let elsewhere = makeView(longParagraph, in: otherWindow)
@@ -301,6 +308,7 @@ struct TranscriptTextViewTests {
     }
 
     @Test func aViewThatLeavesItsWindowClearsItsSelection() {
+        let window = makeWindow()
         let view = makeView(longParagraph, in: window)
         var changes: [Range<Int>?] = []
         view.onSelectionChange = { changes.append($0) }

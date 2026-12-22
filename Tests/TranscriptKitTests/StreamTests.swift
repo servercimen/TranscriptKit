@@ -203,9 +203,12 @@ private final class Recorder: @unchecked Sendable {
     let engine = LayoutEngine()
     engine.submit(.init(document: MarkdownStreamParser.document(from: "Some text that wraps at narrow widths."), source: 1, sequence: 1))
     let height = engine.measure(width: 120, style: TranscriptStyle())
-    let result = try #require(engine.relayout(width: 120, style: TranscriptStyle()))
-    #expect(result.layout.height == height)
-    #expect(result.layout.reusedBlockCount == 1)
+    let first = try #require(engine.relayout(width: 120, style: TranscriptStyle()))
+    #expect(first.layout.height == height)
+    #expect(first.layout.reusedBlockCount == 0)
+
+    let second = try #require(engine.relayout(width: 120, style: TranscriptStyle()))
+    #expect(second.layout === first.layout)
 }
 
 @Test func aNewStyleReachesTheEngineBeforeTheViewIsPlaced() throws {

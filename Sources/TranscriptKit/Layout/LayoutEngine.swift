@@ -590,8 +590,7 @@ final class LayoutEngine: @unchecked Sendable {
             self.width = width
             self.style = style
             guard width > 0 else { return nil }
-            let reuse = [measured, base].compactMap { $0 }.first { $0.width == width && $0.style == style } ?? base
-            let layout = DocumentLayout(document: latestDocument, width: width, style: style, reusing: reuse, images: images)
+            let layout = resolvedLayout(for: latestDocument, width: width, style: style, fallbackReuse: base)
             base = layout
             measured = nil
             // The view draws everything itself after this; the tail starts
@@ -643,10 +642,31 @@ final class LayoutEngine: @unchecked Sendable {
         queue.sync {
             // A waiting request stays waiting: the drain still lays it out at the current width.
             let document = lock.withLock { pending?.document } ?? latestDocument
-            let reuse = [measured, base].compactMap { $0 }.first { $0.width == width && $0.style == style }
-            let layout = DocumentLayout(document: document, width: width, style: style, reusing: reuse, images: images)
+            let layout = resolvedLayout(for: document, width: width, style: style, fallbackReuse: nil)
             measured = layout
             return layout.height
         }
+    }
+
+    private func resolvedLayout(
+        for document: TranscriptDocument,
+        width: CGFloat,
+        style: TranscriptStyle,
+        fallbackReuse: DocumentLayout?
+    ) -> DocumentLayout {
+        images.pruneResources(for: document)
+        images.keepFormulas(of: document)
+        let revision = images.revision
+        let candidates = [measured, base].compactMap { $0 }
+        if let exact = candidates.first(where: {
+            $0.width == width
+                && $0.style == style
+                && $0.imageRevision == revision
+                && $0.document == document
+        }) {
+            return exact
+        }
+        let reuse = candidates.first { $0.width == width && $0.style == style } ?? fallbackReuse
+        return DocumentLayout(document: document, width: width, style: style, reusing: reuse, images: images)
     }
 }

@@ -86,3 +86,94 @@ private func limited(_ limit: Int?) -> TranscriptStyle {
     let centred = DocumentLayout(document: document, width: 300, style: centre).entry(at: 0).layout.lines[0]
     #expect(centred.frame.minX == leading.frame.minX)
 }
+
+@Test(arguments: [nil, 6] as [Int?])
+func repeatedMeasureAndRelayoutReuseExactLayout(lineLimit: Int?) throws {
+    let engine = LayoutEngine()
+    let style = limited(lineLimit)
+    let document = MarkdownStreamParser.document(from: longParagraph)
+    engine.submit(.init(document: document, source: 1, sequence: 1))
+
+    let firstHeight = engine.measure(width: 200, style: style)
+    let first = try #require(engine.relayout(width: 200, style: style))
+    #expect(first.layout.height == firstHeight)
+    #expect(first.layout.reusedBlockCount == 0)
+
+    let secondHeight = engine.measure(width: 200, style: style)
+    let second = try #require(engine.relayout(width: 200, style: style))
+    #expect(secondHeight == firstHeight)
+    #expect(second.layout === first.layout)
+}
+
+@Test func streamingUnplacedViewHitsFreshBaseOverStaleMeasured() throws {
+    let engine = LayoutEngine()
+    let style = limited(6)
+    let docA = MarkdownStreamParser.document(from: "First document.")
+    let docB = MarkdownStreamParser.document(from: "First document.\n\nSecond paragraph added while streaming.")
+
+    engine.submit(.init(document: docA, source: 1, sequence: 1))
+    _ = engine.measure(width: 200, style: style)
+    engine.layOutUntilPlaced(width: 200, style: style)
+
+    engine.submit(.init(document: docB, source: 1, sequence: 2))
+    engine.drainNow()
+    let drained = try #require(engine.takeOutput())
+    #expect(drained.layout.document == docB)
+
+    let measuredHeight = engine.measure(width: 200, style: style)
+    #expect(measuredHeight == drained.layout.height)
+    let relaidOut = try #require(engine.relayout(width: 200, style: style))
+    #expect(relaidOut.layout === drained.layout)
+}
+
+@Test func exactCacheHitInvalidatesOnWidthStyleDocumentOrImageRevisionChange() throws {
+    let engine = LayoutEngine()
+    let docA = MarkdownStreamParser.document(from: longParagraph)
+    let style = limited(6)
+    engine.submit(.init(document: docA, source: 1, sequence: 1))
+    let baseline = try #require(engine.relayout(width: 200, style: style)).layout
+
+    let wider = try #require(engine.relayout(width: 240, style: style)).layout
+    #expect(wider !== baseline)
+
+    let restoredBaseline = try #require(engine.relayout(width: 200, style: style)).layout
+    let unlimited = try #require(engine.relayout(width: 200, style: limited(nil))).layout
+    #expect(unlimited !== restoredBaseline)
+
+    let lineLimitedAgain = try #require(engine.relayout(width: 200, style: style)).layout
+    let docB = MarkdownStreamParser.document(from: "A completely different document.")
+    engine.submit(.init(document: docB, source: 2, sequence: 1))
+    let differentDoc = try #require(engine.relayout(width: 200, style: style)).layout
+    #expect(differentDoc !== lineLimitedAgain)
+
+    engine.images.setLoader({ _ in nil }, onChange: {})
+    let afterRevisionBump = try #require(engine.relayout(width: 200, style: style)).layout
+    #expect(afterRevisionBump !== differentDoc)
+}
+
+@Test func measuringPriorDocumentPrunesInterveningImageResources() throws {
+    let engine = LayoutEngine()
+    engine.images.setLoader({ _ in nil }, onChange: {})
+    let style = limited(6)
+    let docA = MarkdownStreamParser.document(from: "Plain text document.")
+    let docWithImage = MarkdownStreamParser.document(from: "![alt](https://example.com/intervening.png)")
+
+    engine.submit(.init(document: docA, source: 1, sequence: 1))
+    let layoutA = try #require(engine.relayout(width: 200, style: style)).layout
+    let revBeforeImage = engine.images.revision
+
+    // Intervening measure registers docWithImage's image in `requested` while leaving `layoutA` in `base`.
+    engine.submit(.init(document: docWithImage, source: 2, sequence: 1))
+    _ = engine.measure(width: 200, style: style)
+    let revAfterImage = engine.images.revision
+
+    // Returning to docA must prune docWithImage's requested image before checking exact reuse,
+    // bumping `images.revision` so `layoutA` fails closed and is rebuilt.
+    engine.submit(.init(document: docA, source: 3, sequence: 1))
+    _ = engine.measure(width: 200, style: style)
+    #expect(engine.images.revision > revBeforeImage)
+    #expect(engine.images.revision > revAfterImage)
+
+    let rebuilt = try #require(engine.relayout(width: 200, style: style)).layout
+    #expect(rebuilt !== layoutA)
+}
